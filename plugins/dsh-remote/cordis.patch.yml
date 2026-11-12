@@ -1,0 +1,17 @@
+# Remote-control gateway for the DSH desktop (see docs/03 and docs/04).
+#
+# The row is enabled by default for the MVP: a self-signed HTTPS/WSS listener on
+# the LAN IPv4 at port 52490 with a rolling pairing window. Set `enabled: false`
+# to keep the settings panel but remove the listener.
+- insert:
+    - id: dsh-remote
+      name: '@local/dsh-remote'
+      config:
+        enabled: true
+        listenHost: auto
+        port: 52490
+        tls:
+          mode: auto
+        pairConfirm: auto
+        approvalMode: phone-first
+        approvalTimeoutMs: 45000

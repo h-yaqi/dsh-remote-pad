@@ -1,0 +1,24 @@
+# Build tooling / local caches (never commit)
+.tooling/
+.gradle-home/
+.android-home/
+.gradle/
+.idea/
+*.iml
+captures/
+.cxx/
+
+# Android build outputs
+android/**/build/
+android/local.properties
+
+# Binaries / artifacts
+*.apk
+*.aab
+*.keystore
+*.jks
+*.bak
+
+# Local scratch
+.tooling*/
+*.log

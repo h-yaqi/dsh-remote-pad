@@ -1,0 +1,38 @@
+{
+  "name": "@local/dsh-remote",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Phone remote control for this DSH desktop: pair an Android Pad to watch sessions and answer tool approvals.",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "host/**",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "GAPS.md"
+  ],
+  "dsh": {
+    "testedDshVersion": "0.2.1-rc.2",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
+    }
+  }
+}

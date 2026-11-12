@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh.local/remote/proto-v1.schema.json",
+  "title": "DSH Remote Companion Protocol v1 — frame grammar",
+  "description": "WebSocket frame grammar for the Android app <-> DSH desktop plugin /v1 channel, plus shared DTOs and the /v1/health body. See docs/03-通信协议规范.md for semantics. HTTP method params/results are documented in docs/03 §5 and pinned by conformance tests; this file covers frames and wire DTOs. Unknown fields are ignored; an unknown t value closes the connection (4001).",
+  "$defs": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "sid": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "seq": { "type": "integer", "minimum": 0 },
+    "errorCode": {
+      "type": "string",
+      "enum": ["UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "INVALID_ARGUMENT", "CONFLICT", "RATE_LIMITED", "VERSION_UNSUPPORTED", "RESYNC_REQUIRED", "UNAVAILABLE", "TIMEOUT", "TOO_LARGE", "INTERNAL"]
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "msg"],
+      "properties": {
+        "code": { "$ref": "#/$defs/errorCode" },
+        "msg": { "type": "string" },
+        "retryable": { "type": "boolean" },
+        "details": { "type": "object", "additionalProperties": true }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "required": ["maxStreams", "maxFrameBytes", "reqPerMinute"],
+      "properties": {
+        "maxStreams": { "type": "integer", "minimum": 1 },
+        "maxFrameBytes": { "type": "integer", "minimum": 1024 },
+        "reqPerMinute": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "role": { "type": "string", "enum": ["viewer", "operator", "approver", "admin"] },
+    "action": {
+      "type": "string",
+      "enum": ["session.read", "session.prompt", "session.cancel", "session.queue", "session.create", "session.model", "session.write", "question.answer", "approval.answer", "approval.read", "workspace.read", "blob.read", "blob.write", "device.list", "device.revoke", "audit.read", "settings.write"]
+    },
+    "health": {
+      "type": "object",
+      "required": ["proto", "server", "tls"],
+      "properties": {
+        "proto": { "const": 1 },
+        "server": {
+          "type": "object",
+          "required": ["name", "version", "dshVersion", "hostName"],
+          "properties": { "name": { "type": "string" }, "version": { "type": "string" }, "dshVersion": { "type": "string" }, "hostName": { "type": "string" } },
+          "additionalProperties": false
+        },
+        "tls": { "type": "object", "required": ["sha256"], "properties": { "sha256": { "type": "string" } }, "additionalProperties": false },
+        "pairingOpen": { "type": "boolean" },
+        "insecure": { "type": "boolean" },
+        "degraded": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "contentBlock": {
+      "oneOf": [
+        { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "text" }, "text": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "reasoning" }, "text": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type", "callId", "name", "arguments"], "properties": { "type": { "const": "tool-call" }, "callId": { "type": "string" }, "name": { "type": "string" }, "arguments": { "type": "string", "description": "JSON string as produced by the model" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type", "attachmentId", "mediaType"], "properties": { "type": { "const": "image" }, "attachmentId": { "type": "string" }, "mediaType": { "type": "string" }, "bytes": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "name": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type", "attachmentId", "name"], "properties": { "type": { "const": "file" }, "attachmentId": { "type": "string" }, "name": { "type": "string" }, "bytes": { "type": "integer" } }, "additionalProperties": false }
+      ]
+    },
+    "sessionSummary": {
+      "type": "object",
+      "required": ["id", "status", "running", "updatedAt"],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": ["string", "null"] },
+        "workspaceId": { "type": ["string", "null"] },
+        "cwd": { "type": ["string", "null"] },
+        "running": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["running", "waiting_approval", "waiting_question", "idle", "error"] },
+        "agentAvailable": { "type": "boolean" },
+        "blank": { "type": "boolean" },
+        "parentSessionId": { "type": ["string", "null"] },
+        "origin": { "type": ["string", "null"] },
+        "preset": { "type": ["string", "null"] },
+        "model": {
+          "type": ["object", "null"],
+          "properties": { "provider": { "type": "string" }, "model": { "type": "string" }, "reasoningEffort": { "type": "string" } },
+          "additionalProperties": false
+        },
+        "updatedAt": { "type": "integer" },
+        "lastPromptAt": { "type": ["integer", "null"] },
+        "pendingApprovals": { "type": "integer", "minimum": 0 },
+        "pendingQuestions": { "type": "integer", "minimum": 0 },
+        "unreadHint": { "type": "boolean" }
+      },
+      "additionalProperties": true
+    },
+    "sessionEntry": {
+      "type": "object",
+      "required": ["kind", "type"],
+      "properties": {
+        "kind": { "const": "entry" },
+        "es": { "$ref": "#/$defs/seq", "description": "DSH durable event seq; absent only for synthesized entries (status/notice)" },
+        "type": {
+          "type": "string",
+          "enum": ["turn.start", "turn.end", "user", "assistant", "tool.call", "tool.result", "title", "model", "compaction", "approval.asked", "approval.decided", "question.asked", "question.answered", "status", "notice", "unknown"]
+        },
+        "turn": { "type": "integer" },
+        "step": { "type": "integer" },
+        "reason": { "type": "string" },
+        "title": { "type": "string" },
+        "callId": { "type": "string" },
+        "name": { "type": "string" },
+        "args": { "type": "string" },
+        "ok": { "type": "boolean" },
+        "blocks": { "type": "array", "items": { "$ref": "#/$defs/contentBlock" } },
+        "messageId": { "type": "string" },
+        "usage": { "type": ["object", "null"] },
+        "interrupted": { "type": "boolean" },
+        "ignorable": { "type": "boolean" },
+        "level": { "type": "string", "enum": ["info", "warn", "error"] },
+        "text": { "type": "string" }
+      },
+      "additionalProperties": true
+    },
+    "delta": {
+      "type": "object",
+      "required": ["kind", "type"],
+      "properties": {
+        "kind": { "const": "delta" },
+        "type": { "type": "string", "enum": ["text", "reasoning", "tool-args", "usage", "state"] },
+        "text": { "type": "string" },
+        "callId": { "type": "string" },
+        "usage": { "type": "object" },
+        "state": { "type": "string", "enum": ["running", "waiting"] }
+      },
+      "additionalProperties": false
+    },
+    "approvalContext": {
+      "type": "object",
+      "required": ["enriched"],
+      "properties": {
+        "enriched": { "type": "boolean" },
+        "command": { "type": ["string", "null"] },
+        "cwd": { "type": ["string", "null"] },
+        "path": { "type": ["string", "null"] },
+        "url": { "type": ["string", "null"] },
+        "argsPreview": { "type": ["string", "null"], "maxLength": 2048 },
+        "sandboxMode": { "type": ["string", "null"] },
+        "approvalPolicy": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "approvalView": {
+      "type": "object",
+      "required": ["id", "sessionId", "toolName", "expiresInMs", "mode", "context"],
+      "properties": {
+        "id": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "callId": { "type": ["string", "null"] },
+        "toolName": { "type": "string" },
+        "reason": { "type": ["string", "null"] },
+        "displayReason": { "type": ["object", "null"] },
+        "expiresInMs": { "type": "integer", "minimum": 0 },
+        "mode": { "type": "string", "enum": ["phone-first", "observe"] },
+        "context": { "$ref": "#/$defs/approvalContext" }
+      },
+      "additionalProperties": true
+    },
+    "questionView": {
+      "type": "object",
+      "required": ["id", "sessionId", "callId", "questions"],
+      "properties": {
+        "id": { "type": "string" },
+        "sessionId": { "type": "string" },
+        "callId": { "type": "string" },
+        "expiresInMs": { "type": ["integer", "null"] },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "question"],
+            "properties": {
+              "id": { "type": "string" },
+              "header": { "type": "string" },
+              "question": { "type": "string" },
+              "multiSelect": { "type": "boolean" },
+              "options": { "type": "array", "items": { "type": "object", "required": ["label"], "properties": { "label": { "type": "string" }, "description": { "type": "string" } }, "additionalProperties": false } }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "promptPart": {
+      "oneOf": [
+        { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "text" }, "text": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type", "mediaType", "data"], "properties": { "type": { "const": "image" }, "mediaType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"] }, "data": { "type": "string", "contentEncoding": "base64" }, "name": { "type": "string" } }, "additionalProperties": false },
+        { "type": "object", "required": ["type", "blobId"], "properties": { "type": { "const": "blob" }, "blobId": { "type": "string" }, "kind": { "type": "string", "enum": ["image", "file"] }, "name": { "type": "string" } }, "additionalProperties": false }
+      ]
+    }
+  },
+  "oneOf": [
+    { "type": "object", "required": ["v", "t", "nonce", "serverTime"], "properties": { "v": { "const": 1 }, "t": { "const": "challenge" }, "nonce": { "type": "string" }, "serverTime": { "type": "integer" } }, "additionalProperties": false },
+    { "type": "object", "required": ["v", "t", "deviceId", "sig"], "properties": { "v": { "const": 1 }, "t": { "const": "auth" }, "deviceId": { "type": "string" }, "sig": { "type": "string", "description": "ECDSA-P256-SHA256 over the challenge nonce, DER encoded, base64url" }, "app": { "type": "object", "properties": { "version": { "type": "string" }, "sdk": { "type": "integer" }, "locale": { "type": "string" } }, "additionalProperties": true } }, "additionalProperties": false },
+    {
+      "type": "object",
+      "required": ["v", "t", "device", "server", "time", "limits"],
+      "properties": {
+        "v": { "const": 1 },
+        "t": { "const": "ready" },
+        "device": {
+          "type": "object",
+          "required": ["id", "name", "role", "actions"],
+          "properties": {
+            "id": { "type": "string" },
+            "name": { "type": "string" },
+            "role": { "$ref": "#/$defs/role" },
+            "actions": { "type": "array", "items": { "$ref": "#/$defs/action" } }
+          },
+          "additionalProperties": false
+        },
+        "server": {
+          "type": "object",
+          "required": ["version", "dshVersion", "proto", "caps"],
+          "properties": { "version": { "type": "string" }, "dshVersion": { "type": "string" }, "proto": { "const": 1 }, "caps": { "type": "array", "items": { "type": "string" } } },
+          "additionalProperties": false
+        },
+        "time": { "type": "integer" },
+        "limits": { "$ref": "#/$defs/limits" }
+      },
+      "additionalProperties": false
+    },
+    { "type": "object", "required": ["v", "t", "id", "m", "p"], "properties": { "v": { "const": 1 }, "t": { "const": "req" }, "id": { "$ref": "#/$defs/id" }, "m": { "type": "string" }, "p": { "type": "object" } }, "additionalProperties": false },
+    {
+      "type": "object",
+      "required": ["v", "t", "id", "ok"],
+      "properties": { "v": { "const": 1 }, "t": { "const": "res" }, "id": { "$ref": "#/$defs/id" }, "ok": { "type": "boolean" }, "r": { "type": "object" }, "e": { "$ref": "#/$defs/error" } },
+      "allOf": [
+        { "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] }, "then": { "required": ["r"], "not": { "required": ["e"] } } },
+        { "if": { "properties": { "ok": { "const": false } }, "required": ["ok"] }, "then": { "required": ["e"], "not": { "required": ["r"] } } }
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["v", "t", "seq", "ev", "d"],
+      "properties": {
+        "v": { "const": 1 },
+        "t": { "const": "evt" },
+        "seq": { "$ref": "#/$defs/seq" },
+        "ev": { "type": "string", "enum": ["session.summary", "approval.request", "approval.resolved", "question.request", "question.resolved", "device.revoked", "server.draining", "notice"] },
+        "d": { "type": "object" }
+      },
+      "allOf": [
+        { "if": { "properties": { "ev": { "const": "approval.request" } } }, "then": { "properties": { "d": { "$ref": "#/$defs/approvalView" } } } },
+        { "if": { "properties": { "ev": { "const": "question.request" } } }, "then": { "properties": { "d": { "$ref": "#/$defs/questionView" } } } },
+        {
+          "if": { "properties": { "ev": { "const": "approval.resolved" } } },
+          "then": {
+            "properties": {
+              "d": {
+                "type": "object",
+                "required": ["id", "decision", "by"],
+                "properties": {
+                  "id": { "type": "string" },
+                  "decision": { "type": "string", "enum": ["allow", "deny", "timeout", "cancelled"] },
+                  "by": { "type": "string", "enum": ["phone", "desktop", "system"] }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "ev": { "const": "session.summary" } } },
+          "then": { "properties": { "d": { "type": "object", "required": ["op", "session"], "properties": { "op": { "type": "string", "enum": ["upsert", "remove"] }, "session": { "$ref": "#/$defs/sessionSummary" } }, "additionalProperties": false } } }
+        }
+      ],
+      "additionalProperties": false
+    },
+    { "type": "object", "required": ["v", "t", "sid", "m", "p"], "properties": { "v": { "const": 1 }, "t": { "const": "open" }, "sid": { "$ref": "#/$defs/sid" }, "m": { "type": "string" }, "p": { "type": "object" } }, "additionalProperties": false },
+    {
+      "type": "object",
+      "required": ["v", "t", "sid", "d"],
+      "properties": {
+        "v": { "const": 1 },
+        "t": { "const": "snapshot" },
+        "sid": { "$ref": "#/$defs/sid" },
+        "d": {
+          "type": "object",
+          "required": ["session", "cursor", "entries", "hasMore"],
+          "properties": {
+            "session": { "$ref": "#/$defs/sessionSummary" },
+            "cursor": { "$ref": "#/$defs/seq" },
+            "entries": { "type": "array", "items": { "$ref": "#/$defs/sessionEntry" } },
+            "hasMore": { "type": "boolean" },
+            "assistantStream": { "type": ["object", "null"] },
+            "pending": {
+              "type": "object",
+              "properties": { "approvals": { "type": "array", "items": { "$ref": "#/$defs/approvalView" } }, "questions": { "type": "array", "items": { "$ref": "#/$defs/questionView" } } },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["v", "t", "sid", "seq", "d"],
+      "description": "Durable entry item: seq is the DSH event seq and must increase strictly.",
+      "properties": { "v": { "const": 1 }, "t": { "const": "item" }, "sid": { "$ref": "#/$defs/sid" }, "seq": { "$ref": "#/$defs/seq" }, "d": { "$ref": "#/$defs/sessionEntry" } },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["v", "t", "sid", "d"],
+      "description": "Transient delta item: no seq, never replayed, ordered by arrival.",
+      "properties": { "v": { "const": 1 }, "t": { "const": "item" }, "sid": { "$ref": "#/$defs/sid" }, "d": { "$ref": "#/$defs/delta" } },
+      "not": { "required": ["seq"] },
+      "additionalProperties": false
+    },
+    { "type": "object", "required": ["v", "t", "sid"], "properties": { "v": { "const": 1 }, "t": { "const": "end" }, "sid": { "$ref": "#/$defs/sid" }, "reason": { "type": "string" } }, "additionalProperties": false },
+    { "type": "object", "required": ["v", "t", "sid", "e"], "properties": { "v": { "const": 1 }, "t": { "const": "error" }, "sid": { "$ref": "#/$defs/sid" }, "e": { "$ref": "#/$defs/error" } }, "additionalProperties": false },
+    { "type": "object", "required": ["v", "t", "sid"], "properties": { "v": { "const": 1 }, "t": { "const": "cancel" }, "sid": { "$ref": "#/$defs/sid" } }, "additionalProperties": false },
+    { "type": "object", "required": ["v", "t", "ts"], "properties": { "v": { "const": 1 }, "t": { "const": "ping" }, "ts": { "type": "integer" } }, "additionalProperties": false },
+    { "type": "object", "required": ["v", "t", "ts"], "properties": { "v": { "const": 1 }, "t": { "const": "pong" }, "ts": { "type": "integer" } }, "additionalProperties": false }
+  ]
+}

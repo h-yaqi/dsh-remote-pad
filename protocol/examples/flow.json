@@ -1,0 +1,145 @@
+{
+  "description": "One end-to-end protocol trace: async pairing over HTTPS, WebSocket auth, session open, streaming delta, approval round-trip. dir=up goes from the app to the plugin; dir=down is the reverse. Extends docs/03 section 10 (adds pairing polling and snapshot.pending); consumed by both sides' conformance tests. Keep this file ASCII-only.",
+  "proto": 1,
+  "steps": [
+    {
+      "note": "Pairing (manual confirm): TLS fingerprint already pinned from the QR payload; TLS layer omitted",
+      "dir": "up",
+      "http": "POST /v1/pair",
+      "body": {
+        "v": 1,
+        "nonce": "7Yk3q0Vn2mP9sQx4tRb8uWc1eZf6gHj5",
+        "code": "482913",
+        "device": { "name": "Pixel 8", "platform": "android", "appVersion": "0.1.0", "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..." }
+      }
+    },
+    {
+      "dir": "down",
+      "http": "202",
+      "body": { "v": 1, "pairingId": "p_01JD2V0A1B2C3D4E5F6G7H8J9K", "state": "pending", "pollAfterMs": 1000, "expiresInMs": 120000 }
+    },
+    {
+      "note": "Desktop panel confirms; app polls until approved",
+      "dir": "up",
+      "http": "GET /v1/pair/status?pairingId=p_01JD2V0A1B2C3D4E5F6G7H8J9K"
+    },
+    {
+      "dir": "down",
+      "http": "200",
+      "body": { "state": "approved", "deviceId": "01JD2V9X5R8K3M4N6P7Q8R9S0T", "role": "approver", "serverTime": 1730000000000 }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "challenge", "nonce": "Qm9yZ2VzLXRlc3Qtb25seS1ub25jZQ", "serverTime": 1730000000500 }
+    },
+    {
+      "dir": "up",
+      "body": { "v": 1, "t": "auth", "deviceId": "01JD2V9X5R8K3M4N6P7Q8R9S0T", "sig": "MEUCIQDx...", "app": { "version": "0.1.0", "sdk": 34, "locale": "zh-CN" } }
+    },
+    {
+      "dir": "down",
+      "body": {
+        "v": 1,
+        "t": "ready",
+        "device": { "id": "01JD2V9X5R8K3M4N6P7Q8R9S0T", "name": "Pixel 8", "role": "approver", "actions": ["session.read", "session.prompt", "approval.answer", "blob.read"] },
+        "server": { "version": "0.1.0", "dshVersion": "0.2.1-rc.2", "proto": 1, "caps": ["session.stream", "session.create", "blob", "audit"] },
+        "time": 1730000000600,
+        "limits": { "maxStreams": 4, "maxFrameBytes": 1048576, "reqPerMinute": 120 }
+      }
+    },
+    {
+      "dir": "up",
+      "body": { "v": 1, "t": "req", "id": "c1", "m": "session.list", "p": { "limit": 50 } }
+    },
+    {
+      "dir": "down",
+      "body": {
+        "v": 1,
+        "t": "res",
+        "id": "c1",
+        "ok": true,
+        "r": {
+          "items": [
+            { "id": "ses_1", "title": "Fix login timeout", "workspaceId": "ws_1", "cwd": "C:\\proj\\app", "running": true, "status": "running", "agentAvailable": true, "blank": false, "updatedAt": 1730000000000, "pendingApprovals": 0, "pendingQuestions": 0 }
+          ],
+          "nextCursor": null,
+          "serverTime": 1730000000700
+        }
+      }
+    },
+    {
+      "dir": "up",
+      "body": { "v": 1, "t": "open", "sid": "st1", "m": "session.open", "p": { "sessionId": "ses_1", "sinceSeq": null, "maxMessages": 50 } }
+    },
+    {
+      "dir": "down",
+      "body": {
+        "v": 1,
+        "t": "snapshot",
+        "sid": "st1",
+        "d": {
+          "session": { "id": "ses_1", "title": "Fix login timeout", "running": true, "status": "running", "updatedAt": 1730000000000 },
+          "cursor": 8123,
+          "entries": [
+            { "kind": "entry", "es": 8120, "type": "user", "blocks": [{ "type": "text", "text": "Why does login time out?" }] },
+            { "kind": "entry", "es": 8121, "type": "assistant", "blocks": [{ "type": "text", "text": "I will check the timeout configuration first." }] }
+          ],
+          "hasMore": true,
+          "assistantStream": null,
+          "pending": { "approvals": [], "questions": [] }
+        }
+      }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "item", "sid": "st1", "seq": 8124, "d": { "kind": "entry", "es": 8124, "type": "tool.call", "turn": 2, "step": 3, "callId": "call_9", "name": "bash", "args": "{\"command\":\"rm -rf build\"}" } }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "item", "sid": "st1", "d": { "kind": "delta", "type": "text", "text": "Let me inspect" } }
+    },
+    {
+      "dir": "down",
+      "body": {
+        "v": 1,
+        "t": "evt",
+        "seq": 17,
+        "ev": "approval.request",
+        "d": {
+          "id": "ap_1",
+          "sessionId": "ses_1",
+          "callId": "call_9",
+          "toolName": "bash",
+          "reason": "escalate sandbox to danger-full-access",
+          "expiresInMs": 45000,
+          "mode": "phone-first",
+          "context": { "enriched": true, "command": "rm -rf build", "cwd": "C:\\proj\\app", "sandboxMode": "workspace-write", "approvalPolicy": "ask" }
+        }
+      }
+    },
+    {
+      "dir": "up",
+      "body": { "v": 1, "t": "req", "id": "c2", "m": "approval.answer", "p": { "requestId": "01JD3A1B2C3D4E5F6G7H8J9K0M", "sessionId": "ses_1", "callId": "call_9", "decision": "allow" } }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "res", "id": "c2", "ok": true, "r": { "accepted": true } }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "evt", "seq": 18, "ev": "approval.resolved", "d": { "id": "ap_1", "decision": "allow", "by": "phone" } }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "item", "sid": "st1", "seq": 8126, "d": { "kind": "entry", "es": 8126, "type": "tool.result", "callId": "call_9", "ok": true, "blocks": [{ "type": "text", "text": "removed build/" }] } }
+    },
+    {
+      "dir": "up",
+      "body": { "v": 1, "t": "cancel", "sid": "st1" }
+    },
+    {
+      "dir": "down",
+      "body": { "v": 1, "t": "end", "sid": "st1", "reason": "client" }
+    }
+  ]
+}
